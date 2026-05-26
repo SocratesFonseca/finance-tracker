@@ -516,7 +516,7 @@ def get_financial_recommendations(current_user: dict = Depends(get_current_user)
 @limiter.limit("3/hour")
 async def forgot_password(request: ForgotPasswordRequest, req: Request):
     # Verify CAPTCHA if provided
-    if request.captcha_id:
+    if request.captcha_id and request.captcha_answer:
         captcha_data = captcha_store.get(request.captcha_id)
         if not captcha_data or captcha_data["expires_at"] < datetime.utcnow():
             raise HTTPException(status_code=400, detail="Invalid or expired CAPTCHA")
@@ -617,7 +617,7 @@ def reset_password(request: ResetPasswordRequest):
 @limiter.limit("3/hour")
 async def forgot_username(request: ForgotUsernameRequest, req: Request):
     # Verify CAPTCHA if provided
-    if request.captcha_id:
+    if request.captcha_id and request.captcha_answer:
         captcha_data = captcha_store.get(request.captcha_id)
         if not captcha_data or captcha_data["expires_at"] < datetime.utcnow():
             raise HTTPException(status_code=400, detail="Invalid or expired CAPTCHA")

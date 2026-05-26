@@ -237,11 +237,14 @@ function App() {
   const handleForgotPassword = async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${API_URL}/forgot-password`, {
-        email: resetForm.email,
-        captcha_id: captcha.captcha_id,
-        captcha_answer: captcha.answer
-      });
+      const payload = {
+        email: resetForm.email
+      };
+      if (captcha.captcha_id && captcha.answer) {
+        payload.captcha_id = captcha.captcha_id;
+        payload.captcha_answer = captcha.answer;
+      }
+      await axios.post(`${API_URL}/forgot-password`, payload);
       alert('If the email exists, a password reset code has been sent');
       setShowForgotPassword(false);
       setShowResetPassword(true);
@@ -281,11 +284,14 @@ function App() {
   const handleForgotUsername = async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${API_URL}/forgot-username`, {
-        email: resetForm.email,
-        captcha_id: captcha.captcha_id,
-        captcha_answer: captcha.answer
-      });
+      const payload = {
+        email: resetForm.email
+      };
+      if (captcha.captcha_id && captcha.answer) {
+        payload.captcha_id = captcha.captcha_id;
+        payload.captcha_answer = captcha.answer;
+      }
+      await axios.post(`${API_URL}/forgot-username`, payload);
       alert('If the email exists, your username has been sent');
       setShowForgotUsername(false);
       setResetForm({ email: '', newPassword: '', confirmPassword: '', resetCode: '' });
