@@ -239,7 +239,8 @@ function App() {
     try {
       await axios.post(`${API_URL}/forgot-password`, {
         email: resetForm.email,
-        captcha_token: captcha.captcha_id
+        captcha_id: captcha.captcha_id,
+        captcha_answer: captcha.answer
       });
       alert('If the email exists, a password reset code has been sent');
       setShowForgotPassword(false);
@@ -282,7 +283,8 @@ function App() {
     try {
       await axios.post(`${API_URL}/forgot-username`, {
         email: resetForm.email,
-        captcha_token: captcha.captcha_id
+        captcha_id: captcha.captcha_id,
+        captcha_answer: captcha.answer
       });
       alert('If the email exists, your username has been sent');
       setShowForgotUsername(false);
