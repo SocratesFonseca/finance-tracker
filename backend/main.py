@@ -11,6 +11,8 @@ from groq import Groq
 from passlib.context import CryptContext
 from jose import JWTError, jwt
 from functools import wraps
+from fastapi_mail import FastMail, MessageSchema, ConnectionConfig
+import secrets
 
 app = FastAPI(title="Finance Tracker API")
 
@@ -45,6 +47,19 @@ def get_db_connection():
 # Groq client
 groq_api_key = os.getenv("GROQ_API_KEY")
 groq_client = Groq(api_key=groq_api_key) if groq_api_key else None
+
+# Email configuration
+email_config = ConnectionConfig(
+    MAIL_USERNAME=os.getenv("EMAIL_USERNAME"),
+    MAIL_PASSWORD=os.getenv("EMAIL_PASSWORD"),
+    MAIL_FROM=os.getenv("EMAIL_FROM"),
+    MAIL_PORT=int(os.getenv("EMAIL_PORT", 587)),
+    MAIL_SERVER=os.getenv("EMAIL_HOST"),
+    MAIL_STARTTLS=True,
+    MAIL_SSL=False,
+    USE_CREDENTIALS=True,
+)
+fastapi_mail = FastMail(email_config)
 
 # Authentication helper functions
 def verify_password(plain_password, hashed_password):
@@ -116,6 +131,16 @@ class User(UserBase):
     id: int
     is_active: bool = True
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+class ForgotUsernameRequest(BaseModel):
+    email: str
+
 # Initialize database tables
 @app.on_event("startup")
 def startup():
@@ -159,6 +184,17 @@ def startup():
             description TEXT,
             last_applied DATE NOT NULL,
             interval VARCHAR(20) NOT NULL DEFAULT 'monthly'
+        )
+    """)
+    
+    # Create password_reset_tokens table
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+            token VARCHAR(255) UNIQUE NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
     
@@ -435,6 +471,133 @@ def get_financial_recommendations(current_user: dict = Depends(get_current_user)
     
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get recommendations: {str(e)}")
+
+@app.post("/forgot-password")
+async def forgot_password(request: ForgotPasswordRequest):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    
+    # Check if email exists
+    cur.execute("SELECT id, username, email FROM users WHERE email = %s", (request.email,))
+    user = cur.fetchone()
+    cur.close()
+    conn.close()
+    
+    if not user:
+        # Don't reveal if email exists for security
+        return {"message": "If the email exists, a password reset link has been sent"}
+    
+    # Generate reset token
+    reset_token = secrets.token_urlsafe(32)
+    expires_at = datetime.utcnow() + timedelta(hours=1)
+    
+    # Save token to database
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES (%s, %s, %s)",
+        (user['id'], reset_token, expires_at)
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+    
+    # Send email with reset link
+    try:
+        reset_link = f"http://localhost:5173/reset-password?token={reset_token}"
+        message = MessageSchema(
+            subject="Password Reset Request",
+            recipients=[request.email],
+            body=f"""
+            <html>
+                <body>
+                    <h2>Password Reset Request</h2>
+                    <p>Hello {user['username']},</p>
+                    <p>You have requested to reset your password. Click the link below to reset your password:</p>
+                    <p><a href="{reset_link}">Reset Password</a></p>
+                    <p>This link will expire in 1 hour.</p>
+                    <p>If you did not request this password reset, please ignore this email.</p>
+                </body>
+            </html>
+            """,
+            subtype="html"
+        )
+        await fastapi_mail.send_message(message)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to send email: {str(e)}")
+    
+    return {"message": "Password reset link has been sent to your email"}
+
+@app.post("/reset-password")
+def reset_password(request: ResetPasswordRequest):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    
+    # Find valid token
+    cur.execute(
+        "SELECT user_id FROM password_reset_tokens WHERE token = %s AND expires_at > %s",
+        (request.token, datetime.utcnow())
+    )
+    token_data = cur.fetchone()
+    
+    if not token_data:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid or expired token")
+    
+    # Update user password
+    hashed_password = get_password_hash(request.new_password)
+    cur.execute(
+        "UPDATE users SET hashed_password = %s WHERE id = %s",
+        (hashed_password, token_data['user_id'])
+    )
+    
+    # Delete used token
+    cur.execute("DELETE FROM password_reset_tokens WHERE token = %s", (request.token,))
+    
+    conn.commit()
+    cur.close()
+    conn.close()
+    
+    return {"message": "Password has been reset successfully"}
+
+@app.post("/forgot-username")
+async def forgot_username(request: ForgotUsernameRequest):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    
+    # Check if email exists
+    cur.execute("SELECT username FROM users WHERE email = %s", (request.email,))
+    user = cur.fetchone()
+    cur.close()
+    conn.close()
+    
+    if not user:
+        # Don't reveal if email exists for security
+        return {"message": "If the email exists, your username has been sent"}
+    
+    # Send email with username
+    try:
+        message = MessageSchema(
+            subject="Username Reminder",
+            recipients=[request.email],
+            body=f"""
+            <html>
+                <body>
+                    <h2>Username Reminder</h2>
+                    <p>Hello,</p>
+                    <p>Your username for the Finance Tracker is: <strong>{user['username']}</strong></p>
+                    <p>If you did not request this information, please ignore this email.</p>
+                </body>
+            </html>
+            """,
+            subtype="html"
+        )
+        await fastapi_mail.send_message(message)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to send email: {str(e)}")
+    
+    return {"message": "Your username has been sent to your email"}
 
 if __name__ == "__main__":
     import uvicorn

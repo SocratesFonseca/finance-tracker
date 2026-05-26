@@ -17,10 +17,19 @@ function App() {
   const [token, setToken] = useState(localStorage.getItem('token') || null);
   const [showLogin, setShowLogin] = useState(true);
   const [isRegistering, setIsRegistering] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [showForgotUsername, setShowForgotUsername] = useState(false);
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resetToken, setResetToken] = useState('');
   const [authForm, setAuthForm] = useState({
     username: '',
     email: '',
     password: ''
+  });
+  const [resetForm, setResetForm] = useState({
+    email: '',
+    newPassword: '',
+    confirmPassword: ''
   });
   const [formData, setFormData] = useState({
     type: 'Expense',
@@ -48,6 +57,15 @@ function App() {
     if (savedToken) {
       setToken(savedToken);
       setIsAuthenticated(true);
+      setShowLogin(false);
+    }
+
+    // Check for reset token in URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const token = urlParams.get('token');
+    if (token) {
+      setResetToken(token);
+      setShowResetPassword(true);
       setShowLogin(false);
     }
   }, []);
@@ -208,14 +226,62 @@ function App() {
     setSummary({ income: 0, expenses: 0, balance: 0 });
   };
 
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    try {
+      await axios.post(`${API_URL}/forgot-password`, { email: resetForm.email });
+      alert('If the email exists, a password reset link has been sent');
+      setShowForgotPassword(false);
+      setResetForm({ email: '', newPassword: '', confirmPassword: '' });
+    } catch (error) {
+      console.error('Forgot password error:', error);
+      alert('Failed to send password reset email');
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (resetForm.newPassword !== resetForm.confirmPassword) {
+      alert('Passwords do not match');
+      return;
+    }
+    try {
+      await axios.post(`${API_URL}/reset-password`, {
+        token: resetToken,
+        new_password: resetForm.newPassword
+      });
+      alert('Password has been reset successfully. Please login with your new password.');
+      setShowResetPassword(false);
+      setShowLogin(true);
+      setResetForm({ email: '', newPassword: '', confirmPassword: '' });
+      setResetToken('');
+    } catch (error) {
+      console.error('Reset password error:', error);
+      alert('Failed to reset password. The link may be invalid or expired.');
+    }
+  };
+
+  const handleForgotUsername = async (e) => {
+    e.preventDefault();
+    try {
+      await axios.post(`${API_URL}/forgot-username`, { email: resetForm.email });
+      alert('If the email exists, your username has been sent');
+      setShowForgotUsername(false);
+      setResetForm({ email: '', newPassword: '', confirmPassword: '' });
+    } catch (error) {
+      console.error('Forgot username error:', error);
+      alert('Failed to send username email');
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-purple-600 to-blue-600 p-8">
+    <div className="min-h-screen bg-gray-50 p-8">
       <div className="max-w-6xl mx-auto">
         {showLogin ? (
           <div className="flex items-center justify-center min-h-[80vh]">
-            <div className="bg-white rounded-xl p-8 shadow-2xl w-full max-w-md">
-              <h2 className="text-3xl font-bold text-center mb-6 flex items-center justify-center gap-2">
-                <Wallet className="w-8 h-8 text-purple-600" />
+            <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
+              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
+                <Wallet className="w-6 h-6 text-gray-600" />
                 {isRegistering ? 'Create Account' : 'Login'}
               </h2>
               <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
@@ -253,18 +319,149 @@ function App() {
                 </div>
                 <button
                   type="submit"
-                  className="w-full bg-purple-600 text-white py-3 rounded-lg font-semibold hover:bg-purple-700 transition"
+                  className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
                 >
                   {isRegistering ? 'Register' : 'Login'}
                 </button>
               </form>
+              {!isRegistering && (
+                <div className="mt-4 space-y-2">
+                  <button
+                    onClick={() => { setShowForgotPassword(true); setShowLogin(false); }}
+                    className="w-full text-gray-600 font-medium hover:text-gray-800 text-sm"
+                  >
+                    Forgot Password?
+                  </button>
+                  <button
+                    onClick={() => { setShowForgotUsername(true); setShowLogin(false); }}
+                    className="w-full text-gray-600 font-medium hover:text-gray-800 text-sm"
+                  >
+                    Forgot Username?
+                  </button>
+                </div>
+              )}
               <p className="text-center mt-4 text-gray-600">
                 {isRegistering ? 'Already have an account?' : "Don't have an account?"}
                 <button
                   onClick={() => setIsRegistering(!isRegistering)}
-                  className="text-purple-600 font-semibold ml-2 hover:underline"
+                  className="text-gray-800 font-medium ml-2 hover:underline"
                 >
                   {isRegistering ? 'Login' : 'Register'}
+                </button>
+              </p>
+            </div>
+          </div>
+        ) : showForgotPassword ? (
+          <div className="flex items-center justify-center min-h-[80vh]">
+            <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
+              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
+                <Wallet className="w-6 h-6 text-gray-600" />
+                Forgot Password
+              </h2>
+              <form onSubmit={handleForgotPassword} className="space-y-4">
+                <div>
+                  <label className="block text-gray-700 mb-2">Email</label>
+                  <input
+                    type="email"
+                    value={resetForm.email}
+                    onChange={(e) => setResetForm({ ...resetForm, email: e.target.value })}
+                    className="w-full p-3 border rounded-lg"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
+                >
+                  Send Reset Link
+                </button>
+              </form>
+              <p className="text-center mt-4 text-gray-600">
+                <button
+                  onClick={() => { setShowForgotPassword(false); setShowLogin(true); }}
+                  className="text-gray-800 font-medium hover:underline"
+                >
+                  Back to Login
+                </button>
+              </p>
+            </div>
+          </div>
+        ) : showForgotUsername ? (
+          <div className="flex items-center justify-center min-h-[80vh]">
+            <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
+              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
+                <Wallet className="w-6 h-6 text-gray-600" />
+                Forgot Username
+              </h2>
+              <form onSubmit={handleForgotUsername} className="space-y-4">
+                <div>
+                  <label className="block text-gray-700 mb-2">Email</label>
+                  <input
+                    type="email"
+                    value={resetForm.email}
+                    onChange={(e) => setResetForm({ ...resetForm, email: e.target.value })}
+                    className="w-full p-3 border rounded-lg"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
+                >
+                  Send Username
+                </button>
+              </form>
+              <p className="text-center mt-4 text-gray-600">
+                <button
+                  onClick={() => { setShowForgotUsername(false); setShowLogin(true); }}
+                  className="text-gray-800 font-medium hover:underline"
+                >
+                  Back to Login
+                </button>
+              </p>
+            </div>
+          </div>
+        ) : showResetPassword ? (
+          <div className="flex items-center justify-center min-h-[80vh]">
+            <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
+              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
+                <Wallet className="w-6 h-6 text-gray-600" />
+                Reset Password
+              </h2>
+              <form onSubmit={handleResetPassword} className="space-y-4">
+                <div>
+                  <label className="block text-gray-700 mb-2">New Password</label>
+                  <input
+                    type="password"
+                    value={resetForm.newPassword}
+                    onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })}
+                    className="w-full p-3 border rounded-lg"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-gray-700 mb-2">Confirm New Password</label>
+                  <input
+                    type="password"
+                    value={resetForm.confirmPassword}
+                    onChange={(e) => setResetForm({ ...resetForm, confirmPassword: e.target.value })}
+                    className="w-full p-3 border rounded-lg"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
+                >
+                  Reset Password
+                </button>
+              </form>
+              <p className="text-center mt-4 text-gray-600">
+                <button
+                  onClick={() => { setShowResetPassword(false); setShowLogin(true); }}
+                  className="text-gray-800 font-medium hover:underline"
+                >
+                  Back to Login
                 </button>
               </p>
             </div>
@@ -273,15 +470,15 @@ function App() {
           <>
             <div className="text-center mb-8 flex items-center justify-between">
               <div className="text-left">
-                <h1 className="text-4xl font-bold text-white mb-2 flex items-center gap-3">
-                  <Wallet className="w-10 h-10" />
+                <h1 className="text-3xl font-semibold text-gray-800 mb-2 flex items-center gap-3">
+                  <Wallet className="w-8 h-8 text-gray-600" />
                   Personal Finance Tracker
                 </h1>
-                <p className="text-white/80">Track your income and expenses</p>
+                <p className="text-gray-600">Track your income and expenses</p>
               </div>
               <button
                 onClick={handleLogout}
-                className="bg-white/20 text-white px-4 py-2 rounded-lg hover:bg-white/30 transition"
+                className="bg-gray-200 text-gray-800 px-4 py-2 rounded-lg hover:bg-gray-300 transition"
               >
                 Logout
               </button>
@@ -289,26 +486,26 @@ function App() {
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <div className="bg-white rounded-xl p-6 shadow-lg">
+          <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
             <div className="flex items-center gap-3 mb-2">
-              <TrendingUp className="w-6 h-6 text-green-500" />
+              <TrendingUp className="w-5 h-5 text-gray-600" />
               <span className="text-gray-600">Total Income</span>
             </div>
-            <p className="text-3xl font-bold text-green-600">${summary.income.toFixed(2)}</p>
+            <p className="text-2xl font-semibold text-gray-800">${summary.income.toFixed(2)}</p>
           </div>
-          <div className="bg-white rounded-xl p-6 shadow-lg">
+          <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
             <div className="flex items-center gap-3 mb-2">
-              <TrendingDown className="w-6 h-6 text-red-500" />
+              <TrendingDown className="w-5 h-5 text-gray-600" />
               <span className="text-gray-600">Total Expenses</span>
             </div>
-            <p className="text-3xl font-bold text-red-600">${summary.expenses.toFixed(2)}</p>
+            <p className="text-2xl font-semibold text-gray-800">${summary.expenses.toFixed(2)}</p>
           </div>
-          <div className="bg-white rounded-xl p-6 shadow-lg">
+          <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
             <div className="flex items-center gap-3 mb-2">
-              <Wallet className="w-6 h-6 text-blue-500" />
+              <Wallet className="w-5 h-5 text-gray-600" />
               <span className="text-gray-600">Balance</span>
             </div>
-            <p className={`text-3xl font-bold ${summary.balance >= 0 ? 'text-blue-600' : 'text-red-600'}`}>
+            <p className="text-2xl font-semibold text-gray-800">
               ${summary.balance.toFixed(2)}
             </p>
           </div>
@@ -318,14 +515,14 @@ function App() {
         <div className="flex gap-4 mb-8">
           <button
             onClick={() => setShowForm(!showForm)}
-            className="bg-white text-purple-600 px-6 py-3 rounded-lg font-semibold hover:bg-purple-50 transition flex items-center gap-2"
+            className="bg-white text-gray-800 px-6 py-3 rounded-lg font-medium hover:bg-gray-50 transition flex items-center gap-2 border border-gray-200"
           >
             <Plus className="w-5 h-5" />
             Add Transaction
           </button>
           <button
             onClick={applyRecurring}
-            className="bg-white text-purple-600 px-6 py-3 rounded-lg font-semibold hover:bg-purple-50 transition flex items-center gap-2"
+            className="bg-white text-gray-800 px-6 py-3 rounded-lg font-medium hover:bg-gray-50 transition flex items-center gap-2 border border-gray-200"
           >
             <RefreshCw className="w-5 h-5" />
             Apply Recurring
@@ -333,14 +530,14 @@ function App() {
           <button
             onClick={getRecommendations}
             disabled={loadingRecommendations}
-            className="bg-gradient-to-r from-green-500 to-teal-500 text-white px-6 py-3 rounded-lg font-semibold hover:from-green-600 hover:to-teal-600 transition flex items-center gap-2 disabled:opacity-50"
+            className="bg-gray-800 text-white px-6 py-3 rounded-lg font-medium hover:bg-gray-700 transition flex items-center gap-2 disabled:opacity-50"
           >
             <MessageCircle className="w-5 h-5" />
             {loadingRecommendations ? 'Loading...' : 'AI Recommendations'}
           </button>
           <button
             onClick={clearAll}
-            className="bg-red-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-red-600 transition"
+            className="bg-red-600 text-white px-6 py-3 rounded-lg font-medium hover:bg-red-700 transition"
           >
             Clear All
           </button>
@@ -348,8 +545,8 @@ function App() {
 
         {/* Add Transaction Form */}
         {showForm && (
-          <div className="bg-white rounded-xl p-6 shadow-lg mb-8">
-            <h2 className="text-2xl font-bold mb-4">Add Transaction</h2>
+          <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200 mb-8">
+            <h2 className="text-xl font-semibold mb-4 text-gray-800">Add Transaction</h2>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -435,7 +632,7 @@ function App() {
               </div>
               <button
                 type="submit"
-                className="w-full bg-purple-600 text-white py-3 rounded-lg font-semibold hover:bg-purple-700 transition"
+                className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
               >
                 Add Transaction
               </button>
@@ -444,8 +641,8 @@ function App() {
         )}
 
         {/* Transaction History */}
-        <div className="bg-white rounded-xl p-6 shadow-lg mb-8">
-          <h2 className="text-2xl font-bold mb-4">Transaction History</h2>
+        <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200 mb-8">
+          <h2 className="text-xl font-semibold mb-4 text-gray-800">Transaction History</h2>
           {transactions.length === 0 ? (
             <p className="text-gray-500 text-center py-8">No transactions yet</p>
           ) : (
@@ -466,19 +663,19 @@ function App() {
                     <tr key={trans.id} className="border-b hover:bg-gray-50">
                       <td className="p-3">{trans.date}</td>
                       <td className="p-3">
-                        <span className={`px-2 py-1 rounded-full text-sm ${trans.type === 'Income' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                        <span className={`px-2 py-1 rounded text-sm ${trans.type === 'Income' ? 'bg-gray-100 text-gray-800' : 'bg-gray-100 text-gray-800'}`}>
                           {trans.type}
                         </span>
                       </td>
                       <td className="p-3">{trans.category}</td>
-                      <td className={`p-3 font-semibold ${trans.type === 'Income' ? 'text-green-600' : 'text-red-600'}`}>
+                      <td className="p-3 font-semibold text-gray-800">
                         ${trans.amount.toFixed(2)}
                       </td>
                       <td className="p-3 text-gray-600">{trans.description || '-'}</td>
                       <td className="p-3">
                         <button
                           onClick={() => deleteTransaction(trans.id)}
-                          className="text-red-500 hover:text-red-700"
+                          className="text-gray-600 hover:text-gray-800"
                         >
                           <Trash2 className="w-5 h-5" />
                         </button>
@@ -493,8 +690,8 @@ function App() {
 
         {/* Recurring Transactions */}
         {recurringTransactions.length > 0 && (
-          <div className="bg-white rounded-xl p-6 shadow-lg">
-            <h2 className="text-2xl font-bold mb-4">Recurring Transactions</h2>
+          <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
+            <h2 className="text-xl font-semibold mb-4 text-gray-800">Recurring Transactions</h2>
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
@@ -511,12 +708,12 @@ function App() {
                   {recurringTransactions.map((trans) => (
                     <tr key={trans.id} className="border-b hover:bg-gray-50">
                       <td className="p-3">
-                        <span className={`px-2 py-1 rounded-full text-sm ${trans.type === 'Income' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                        <span className={`px-2 py-1 rounded text-sm ${trans.type === 'Income' ? 'bg-gray-100 text-gray-800' : 'bg-gray-100 text-gray-800'}`}>
                           {trans.type}
                         </span>
                       </td>
                       <td className="p-3">{trans.category}</td>
-                      <td className={`p-3 font-semibold ${trans.type === 'Income' ? 'text-green-600' : 'text-red-600'}`}>
+                      <td className="p-3 font-semibold text-gray-800">
                         ${trans.amount.toFixed(2)}
                       </td>
                       <td className="p-3 capitalize">{trans.interval || 'monthly'}</td>
@@ -524,7 +721,7 @@ function App() {
                       <td className="p-3">
                         <button
                           onClick={() => deleteRecurring(trans.id)}
-                          className="text-red-500 hover:text-red-700"
+                          className="text-gray-600 hover:text-gray-800"
                         >
                           <Trash2 className="w-5 h-5" />
                         </button>
@@ -540,10 +737,10 @@ function App() {
 {/* AI Recommendations Modal */}
         {showRecommendations && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl p-6 shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-y-auto">
+            <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200 max-w-2xl w-full max-h-[80vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-2xl font-bold flex items-center gap-2">
-                  <MessageCircle className="w-6 h-6 text-green-500" />
+                <h2 className="text-xl font-semibold flex items-center gap-2 text-gray-800">
+                  <MessageCircle className="w-6 h-6 text-gray-600" />
                   AI Financial Recommendations
                 </h2>
                 <button
