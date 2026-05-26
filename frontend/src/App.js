@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Wallet, TrendingUp, TrendingDown, Plus, Trash2, RefreshCw, MessageCircle, X } from 'lucide-react';
+import { Plus, Trash2, RefreshCw } from 'lucide-react';
 import './App.css';
 
 const API_URL = 'http://localhost:8000';
@@ -29,8 +29,10 @@ function App() {
   const [resetForm, setResetForm] = useState({
     email: '',
     newPassword: '',
-    confirmPassword: ''
+    confirmPassword: '',
+    resetCode: ''
   });
+  const [captcha, setCaptcha] = useState({ question: '', captcha_id: '', answer: '' });
   const [formData, setFormData] = useState({
     type: 'Expense',
     amount: '',
@@ -59,16 +61,13 @@ function App() {
       setIsAuthenticated(true);
       setShowLogin(false);
     }
-
-    // Check for reset token in URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const token = urlParams.get('token');
-    if (token) {
-      setResetToken(token);
-      setShowResetPassword(true);
-      setShowLogin(false);
-    }
   }, []);
+
+  useEffect(() => {
+    if (showForgotPassword || showForgotUsername) {
+      fetchCaptcha();
+    }
+  }, [showForgotPassword, showForgotUsername]);
 
   const fetchData = async () => {
     try {
@@ -226,13 +225,27 @@ function App() {
     setSummary({ income: 0, expenses: 0, balance: 0 });
   };
 
+  const fetchCaptcha = async () => {
+    try {
+      const response = await axios.get(`${API_URL}/captcha`);
+      setCaptcha(response.data);
+    } catch (error) {
+      console.error('Failed to fetch CAPTCHA:', error);
+    }
+  };
+
   const handleForgotPassword = async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${API_URL}/forgot-password`, { email: resetForm.email });
-      alert('If the email exists, a password reset link has been sent');
+      await axios.post(`${API_URL}/forgot-password`, {
+        email: resetForm.email,
+        captcha_token: captcha.captcha_id
+      });
+      alert('If the email exists, a password reset code has been sent');
       setShowForgotPassword(false);
-      setResetForm({ email: '', newPassword: '', confirmPassword: '' });
+      setShowResetPassword(true);
+      setResetForm({ email: '', newPassword: '', confirmPassword: '', resetCode: '' });
+      setCaptcha({ question: '', captcha_id: '', answer: '' });
     } catch (error) {
       console.error('Forgot password error:', error);
       alert('Failed to send password reset email');
@@ -245,29 +258,36 @@ function App() {
       alert('Passwords do not match');
       return;
     }
+    if (!resetForm.resetCode || resetForm.resetCode.length !== 6) {
+      alert('Please enter the 6-digit code from your email');
+      return;
+    }
     try {
       await axios.post(`${API_URL}/reset-password`, {
-        token: resetToken,
+        token: resetForm.resetCode,
         new_password: resetForm.newPassword
       });
       alert('Password has been reset successfully. Please login with your new password.');
       setShowResetPassword(false);
       setShowLogin(true);
-      setResetForm({ email: '', newPassword: '', confirmPassword: '' });
-      setResetToken('');
+      setResetForm({ email: '', newPassword: '', confirmPassword: '', resetCode: '' });
     } catch (error) {
       console.error('Reset password error:', error);
-      alert('Failed to reset password. The link may be invalid or expired.');
+      alert('Failed to reset password. The code may be invalid or expired.');
     }
   };
 
   const handleForgotUsername = async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${API_URL}/forgot-username`, { email: resetForm.email });
+      await axios.post(`${API_URL}/forgot-username`, {
+        email: resetForm.email,
+        captcha_token: captcha.captcha_id
+      });
       alert('If the email exists, your username has been sent');
       setShowForgotUsername(false);
-      setResetForm({ email: '', newPassword: '', confirmPassword: '' });
+      setResetForm({ email: '', newPassword: '', confirmPassword: '', resetCode: '' });
+      setCaptcha({ question: '', captcha_id: '', answer: '' });
     } catch (error) {
       console.error('Forgot username error:', error);
       alert('Failed to send username email');
@@ -280,8 +300,7 @@ function App() {
         {showLogin ? (
           <div className="flex items-center justify-center min-h-[80vh]">
             <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
-              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
-                <Wallet className="w-6 h-6 text-gray-600" />
+              <h2 className="text-2xl font-semibold text-center mb-6 text-gray-800">
                 {isRegistering ? 'Create Account' : 'Login'}
               </h2>
               <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
@@ -354,8 +373,7 @@ function App() {
         ) : showForgotPassword ? (
           <div className="flex items-center justify-center min-h-[80vh]">
             <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
-              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
-                <Wallet className="w-6 h-6 text-gray-600" />
+              <h2 className="text-2xl font-semibold text-center mb-6 text-gray-800">
                 Forgot Password
               </h2>
               <form onSubmit={handleForgotPassword} className="space-y-4">
@@ -369,11 +387,24 @@ function App() {
                     required
                   />
                 </div>
+                {captcha.question && (
+                  <div>
+                    <label className="block text-gray-700 mb-2">Security Check: {captcha.question}</label>
+                    <input
+                      type="text"
+                      value={captcha.answer}
+                      onChange={(e) => setCaptcha({ ...captcha, answer: e.target.value })}
+                      className="w-full p-3 border rounded-lg"
+                      required
+                      placeholder="Enter your answer"
+                    />
+                  </div>
+                )}
                 <button
                   type="submit"
                   className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
                 >
-                  Send Reset Link
+                  Send Reset Code
                 </button>
               </form>
               <p className="text-center mt-4 text-gray-600">
@@ -389,8 +420,7 @@ function App() {
         ) : showForgotUsername ? (
           <div className="flex items-center justify-center min-h-[80vh]">
             <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
-              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
-                <Wallet className="w-6 h-6 text-gray-600" />
+              <h2 className="text-2xl font-semibold text-center mb-6 text-gray-800">
                 Forgot Username
               </h2>
               <form onSubmit={handleForgotUsername} className="space-y-4">
@@ -404,6 +434,19 @@ function App() {
                     required
                   />
                 </div>
+                {captcha.question && (
+                  <div>
+                    <label className="block text-gray-700 mb-2">Security Check: {captcha.question}</label>
+                    <input
+                      type="text"
+                      value={captcha.answer}
+                      onChange={(e) => setCaptcha({ ...captcha, answer: e.target.value })}
+                      className="w-full p-3 border rounded-lg"
+                      required
+                      placeholder="Enter your answer"
+                    />
+                  </div>
+                )}
                 <button
                   type="submit"
                   className="w-full bg-gray-800 text-white py-3 rounded-lg font-medium hover:bg-gray-700 transition"
@@ -424,11 +467,22 @@ function App() {
         ) : showResetPassword ? (
           <div className="flex items-center justify-center min-h-[80vh]">
             <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
-              <h2 className="text-2xl font-semibold text-center mb-6 flex items-center justify-center gap-2 text-gray-800">
-                <Wallet className="w-6 h-6 text-gray-600" />
+              <h2 className="text-2xl font-semibold text-center mb-6 text-gray-800">
                 Reset Password
               </h2>
               <form onSubmit={handleResetPassword} className="space-y-4">
+                <div>
+                  <label className="block text-gray-700 mb-2">6-Digit Code from Email</label>
+                  <input
+                    type="text"
+                    value={resetForm.resetCode}
+                    onChange={(e) => setResetForm({ ...resetForm, resetCode: e.target.value })}
+                    className="w-full p-3 border rounded-lg"
+                    required
+                    maxLength={6}
+                    placeholder="123456"
+                  />
+                </div>
                 <div>
                   <label className="block text-gray-700 mb-2">New Password</label>
                   <input
@@ -470,8 +524,7 @@ function App() {
           <>
             <div className="text-center mb-8 flex items-center justify-between">
               <div className="text-left">
-                <h1 className="text-3xl font-semibold text-gray-800 mb-2 flex items-center gap-3">
-                  <Wallet className="w-8 h-8 text-gray-600" />
+                <h1 className="text-3xl font-semibold text-gray-800 mb-2">
                   Personal Finance Tracker
                 </h1>
                 <p className="text-gray-600">Track your income and expenses</p>
@@ -487,22 +540,19 @@ function App() {
         {/* Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
           <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
-            <div className="flex items-center gap-3 mb-2">
-              <TrendingUp className="w-5 h-5 text-gray-600" />
+            <div className="mb-2">
               <span className="text-gray-600">Total Income</span>
             </div>
             <p className="text-2xl font-semibold text-gray-800">${summary.income.toFixed(2)}</p>
           </div>
           <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
-            <div className="flex items-center gap-3 mb-2">
-              <TrendingDown className="w-5 h-5 text-gray-600" />
+            <div className="mb-2">
               <span className="text-gray-600">Total Expenses</span>
             </div>
             <p className="text-2xl font-semibold text-gray-800">${summary.expenses.toFixed(2)}</p>
           </div>
           <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200">
-            <div className="flex items-center gap-3 mb-2">
-              <Wallet className="w-5 h-5 text-gray-600" />
+            <div className="mb-2">
               <span className="text-gray-600">Balance</span>
             </div>
             <p className="text-2xl font-semibold text-gray-800">
@@ -530,9 +580,8 @@ function App() {
           <button
             onClick={getRecommendations}
             disabled={loadingRecommendations}
-            className="bg-gray-800 text-white px-6 py-3 rounded-lg font-medium hover:bg-gray-700 transition flex items-center gap-2 disabled:opacity-50"
+            className="bg-gray-800 text-white px-6 py-3 rounded-lg font-medium hover:bg-gray-700 transition disabled:opacity-50"
           >
-            <MessageCircle className="w-5 h-5" />
             {loadingRecommendations ? 'Loading...' : 'AI Recommendations'}
           </button>
           <button
@@ -739,15 +788,14 @@ function App() {
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200 max-w-2xl w-full max-h-[80vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-semibold flex items-center gap-2 text-gray-800">
-                  <MessageCircle className="w-6 h-6 text-gray-600" />
+                <h2 className="text-xl font-semibold text-gray-800">
                   AI Financial Recommendations
                 </h2>
                 <button
                   onClick={() => setShowRecommendations(false)}
-                  className="text-gray-500 hover:text-gray-700"
+                  className="text-gray-500 hover:text-gray-700 text-2xl font-light"
                 >
-                  <X className="w-6 h-6" />
+                  ×
                 </button>
               </div>
               <div className="prose prose-sm max-w-none">

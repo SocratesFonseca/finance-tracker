@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi import FastAPI, HTTPException, Depends, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel
@@ -13,13 +13,22 @@ from jose import JWTError, jwt
 from functools import wraps
 from fastapi_mail import FastMail, MessageSchema, ConnectionConfig
 import secrets
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 app = FastAPI(title="Finance Tracker API")
 
+# Rate limiting
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 # CORS middleware
+frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173", "*"],
+    allow_origins=["http://localhost:3000", "http://localhost:5173", frontend_url],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -60,6 +69,9 @@ email_config = ConnectionConfig(
     USE_CREDENTIALS=True,
 )
 fastapi_mail = FastMail(email_config)
+
+# Simple in-memory CAPTCHA storage (in production, use Redis or similar)
+captcha_store = {}
 
 # Authentication helper functions
 def verify_password(plain_password, hashed_password):
@@ -133,6 +145,7 @@ class User(UserBase):
 
 class ForgotPasswordRequest(BaseModel):
     email: str
+    captcha_token: Optional[str] = None
 
 class ResetPasswordRequest(BaseModel):
     token: str
@@ -140,6 +153,11 @@ class ResetPasswordRequest(BaseModel):
 
 class ForgotUsernameRequest(BaseModel):
     email: str
+    captcha_token: Optional[str] = None
+
+class CaptchaResponse(BaseModel):
+    question: str
+    captcha_id: str
 
 # Initialize database tables
 @app.on_event("startup")
@@ -206,6 +224,26 @@ def startup():
 @app.get("/")
 def read_root():
     return {"message": "Finance Tracker API"}
+
+@app.get("/captcha", response_model=CaptchaResponse)
+def get_captcha():
+    """Generate a simple math CAPTCHA"""
+    import random
+    num1 = random.randint(1, 10)
+    num2 = random.randint(1, 10)
+    answer = num1 + num2
+    captcha_id = secrets.token_hex(16)
+    
+    # Store the answer with expiration (5 minutes)
+    captcha_store[captcha_id] = {
+        "answer": str(answer),
+        "expires_at": datetime.utcnow() + timedelta(minutes=5)
+    }
+    
+    return {
+        "question": f"What is {num1} + {num2}?",
+        "captcha_id": captcha_id
+    }
 
 @app.post("/register")
 def register(user: UserCreate):
@@ -473,38 +511,47 @@ def get_financial_recommendations(current_user: dict = Depends(get_current_user)
         raise HTTPException(status_code=500, detail=f"Failed to get recommendations: {str(e)}")
 
 @app.post("/forgot-password")
-async def forgot_password(request: ForgotPasswordRequest):
+@limiter.limit("3/hour")
+async def forgot_password(request: ForgotPasswordRequest, req: Request):
+    # Verify CAPTCHA if provided
+    if request.captcha_token:
+        captcha_data = captcha_store.get(request.captcha_token)
+        if not captcha_data or captcha_data["expires_at"] < datetime.utcnow():
+            raise HTTPException(status_code=400, detail="Invalid or expired CAPTCHA")
+        # Remove used CAPTCHA
+        del captcha_store[request.captcha_token]
+
     conn = get_db_connection()
     cur = conn.cursor()
-    
+
     # Check if email exists
     cur.execute("SELECT id, username, email FROM users WHERE email = %s", (request.email,))
     user = cur.fetchone()
     cur.close()
     conn.close()
-    
+
     if not user:
         # Don't reveal if email exists for security
-        return {"message": "If the email exists, a password reset link has been sent"}
-    
-    # Generate reset token
-    reset_token = secrets.token_urlsafe(32)
+        return {"message": "If the email exists, a password reset code has been sent"}
+
+    # Generate reset code (6-digit numeric code)
+    reset_code = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
     expires_at = datetime.utcnow() + timedelta(hours=1)
-    
+
     # Save token to database
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES (%s, %s, %s)",
-        (user['id'], reset_token, expires_at)
+        (user['id'], reset_code, expires_at)
     )
     conn.commit()
     cur.close()
     conn.close()
-    
-    # Send email with reset link
+
+    # Send email with reset code
     try:
-        reset_link = f"http://localhost:5173/reset-password?token={reset_token}"
+        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
         message = MessageSchema(
             subject="Password Reset Request",
             recipients=[request.email],
@@ -513,9 +560,10 @@ async def forgot_password(request: ForgotPasswordRequest):
                 <body>
                     <h2>Password Reset Request</h2>
                     <p>Hello {user['username']},</p>
-                    <p>You have requested to reset your password. Click the link below to reset your password:</p>
-                    <p><a href="{reset_link}">Reset Password</a></p>
-                    <p>This link will expire in 1 hour.</p>
+                    <p>You have requested to reset your password. Use the following code to reset your password:</p>
+                    <p style="font-size: 24px; font-weight: bold; letter-spacing: 2px;">{reset_code}</p>
+                    <p>This code will expire in 1 hour.</p>
+                    <p>Visit {frontend_url}/reset-password to enter your code and new password.</p>
                     <p>If you did not request this password reset, please ignore this email.</p>
                 </body>
             </html>
@@ -525,8 +573,8 @@ async def forgot_password(request: ForgotPasswordRequest):
         await fastapi_mail.send_message(message)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to send email: {str(e)}")
-    
-    return {"message": "Password reset link has been sent to your email"}
+
+    return {"message": "Password reset code has been sent to your email"}
 
 @app.post("/reset-password")
 def reset_password(request: ResetPasswordRequest):
@@ -562,20 +610,29 @@ def reset_password(request: ResetPasswordRequest):
     return {"message": "Password has been reset successfully"}
 
 @app.post("/forgot-username")
-async def forgot_username(request: ForgotUsernameRequest):
+@limiter.limit("3/hour")
+async def forgot_username(request: ForgotUsernameRequest, req: Request):
+    # Verify CAPTCHA if provided
+    if request.captcha_token:
+        captcha_data = captcha_store.get(request.captcha_token)
+        if not captcha_data or captcha_data["expires_at"] < datetime.utcnow():
+            raise HTTPException(status_code=400, detail="Invalid or expired CAPTCHA")
+        # Remove used CAPTCHA
+        del captcha_store[request.captcha_token]
+
     conn = get_db_connection()
     cur = conn.cursor()
-    
+
     # Check if email exists
     cur.execute("SELECT username FROM users WHERE email = %s", (request.email,))
     user = cur.fetchone()
     cur.close()
     conn.close()
-    
+
     if not user:
         # Don't reveal if email exists for security
         return {"message": "If the email exists, your username has been sent"}
-    
+
     # Send email with username
     try:
         message = MessageSchema(
@@ -596,7 +653,7 @@ async def forgot_username(request: ForgotUsernameRequest):
         await fastapi_mail.send_message(message)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to send email: {str(e)}")
-    
+
     return {"message": "Your username has been sent to your email"}
 
 if __name__ == "__main__":
