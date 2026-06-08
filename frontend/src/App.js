@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { Plus, Trash2, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, RefreshCw, X } from 'lucide-react';
 import './App.css';
 
-const API_URL = 'http://localhost:8000';
+const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 
 function App() {
   const [transactions, setTransactions] = useState([]);
@@ -13,14 +13,15 @@ function App() {
   const [showRecommendations, setShowRecommendations] = useState(false);
   const [recommendations, setRecommendations] = useState('');
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [features, setFeatures] = useState({ email_recovery: false, groq_recommendations: false });
   const [token, setToken] = useState(localStorage.getItem('token') || null);
   const [showLogin, setShowLogin] = useState(true);
   const [isRegistering, setIsRegistering] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showForgotUsername, setShowForgotUsername] = useState(false);
   const [showResetPassword, setShowResetPassword] = useState(false);
-  const [resetToken, setResetToken] = useState('');
   const [authForm, setAuthForm] = useState({
     username: '',
     email: '',
@@ -46,21 +47,19 @@ function App() {
   const expenseCategories = ['Dine out', 'Gas/Fares', 'Shopping', 'Entertainment', 'Bills', 'Savings', 'Other'];
   const incomeCategories = ['Job', 'Freelance', 'Gift', 'Other'];
 
-  useEffect(() => {
-    if (token) {
-      setIsAuthenticated(true);
-      setShowLogin(false);
-      fetchData();
-    }
-  }, [token]);
+  const getErrorMessage = (error, fallback) => (
+    error.response?.data?.detail || error.response?.data?.message || fallback
+  );
+
+  const clearNotices = () => {
+    setStatusMessage('');
+    setErrorMessage('');
+  };
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('token');
-    if (savedToken) {
-      setToken(savedToken);
-      setIsAuthenticated(true);
-      setShowLogin(false);
-    }
+    axios.get(`${API_URL}/features`)
+      .then((response) => setFeatures(response.data))
+      .catch((error) => console.error('Failed to fetch feature availability:', error));
   }, []);
 
   useEffect(() => {
@@ -69,9 +68,24 @@ function App() {
     }
   }, [showForgotPassword, showForgotUsername]);
 
-  const fetchData = async () => {
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem('token');
+    setToken(null);
+    setShowLogin(true);
+    setTransactions([]);
+    setRecurringTransactions([]);
+    setSummary({ income: 0, expenses: 0, balance: 0 });
+    setStatusMessage('');
+    setErrorMessage('');
+  }, []);
+
+  const fetchData = useCallback(async () => {
+    if (!token) {
+      return;
+    }
+
     try {
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = { Authorization: `Bearer ${token}` };
       const [transRes, recRes, sumRes] = await Promise.all([
         axios.get(`${API_URL}/transactions`, { headers }),
         axios.get(`${API_URL}/recurring`, { headers }),
@@ -86,10 +100,18 @@ function App() {
         handleLogout();
       }
     }
-  };
+  }, [handleLogout, token]);
+
+  useEffect(() => {
+    if (token) {
+      setShowLogin(false);
+      fetchData();
+    }
+  }, [fetchData, token]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    clearNotices();
     try {
       const headers = { Authorization: `Bearer ${token}` };
       const transactionData = {
@@ -103,8 +125,10 @@ function App() {
 
       if (formData.isRecurring) {
         await axios.post(`${API_URL}/recurring`, transactionData, { headers });
+        setStatusMessage('Recurring transaction saved.');
       } else {
         await axios.post(`${API_URL}/transactions`, transactionData, { headers });
+        setStatusMessage('Transaction added.');
       }
 
       setFormData({
@@ -120,47 +144,60 @@ function App() {
       fetchData();
     } catch (error) {
       console.error('Error adding transaction:', error);
+      setErrorMessage(getErrorMessage(error, 'Could not add the transaction. Please try again.'));
     }
   };
 
   const deleteTransaction = async (id) => {
+    clearNotices();
     try {
       const headers = { Authorization: `Bearer ${token}` };
       await axios.delete(`${API_URL}/transactions/${id}`, { headers });
+      setStatusMessage('Transaction deleted.');
       fetchData();
     } catch (error) {
       console.error('Error deleting transaction:', error);
+      setErrorMessage(getErrorMessage(error, 'Could not delete the transaction.'));
     }
   };
 
   const deleteRecurring = async (id) => {
+    clearNotices();
     try {
       const headers = { Authorization: `Bearer ${token}` };
       await axios.delete(`${API_URL}/recurring/${id}`, { headers });
+      setStatusMessage('Recurring transaction deleted.');
       fetchData();
     } catch (error) {
       console.error('Error deleting recurring transaction:', error);
+      setErrorMessage(getErrorMessage(error, 'Could not delete the recurring transaction.'));
     }
   };
 
   const applyRecurring = async () => {
+    clearNotices();
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      await axios.post(`${API_URL}/apply-recurring`, {}, { headers });
+      const response = await axios.post(`${API_URL}/apply-recurring`, {}, { headers });
+      setStatusMessage(response.data.message || 'Recurring transactions applied.');
       fetchData();
     } catch (error) {
       console.error('Error applying recurring transactions:', error);
+      setErrorMessage(getErrorMessage(error, 'Could not apply recurring transactions.'));
     }
   };
 
   const clearAll = async () => {
     if (window.confirm('Are you sure you want to clear all transactions?')) {
       try {
+        clearNotices();
         const headers = { Authorization: `Bearer ${token}` };
         await axios.delete(`${API_URL}/clear-all`, { headers });
+        setStatusMessage('All transactions cleared.');
         fetchData();
       } catch (error) {
         console.error('Error clearing transactions:', error);
+        setErrorMessage(getErrorMessage(error, 'Could not clear transactions.'));
       }
     }
   };
@@ -174,7 +211,7 @@ function App() {
       setShowRecommendations(true);
     } catch (error) {
       console.error('Error getting recommendations:', error);
-      alert('Failed to get recommendations. Make sure GROQ_API_KEY is configured.');
+      setErrorMessage(getErrorMessage(error, 'AI recommendations are unavailable until GROQ_API_KEY is configured.'));
     } finally {
       setLoadingRecommendations(false);
     }
@@ -194,9 +231,9 @@ function App() {
       const accessToken = response.data.access_token;
       localStorage.setItem('token', accessToken);
       setToken(accessToken);
-      setIsAuthenticated(true);
       setShowLogin(false);
-      fetchData();
+      setAuthForm({ username: '', email: '', password: '' });
+      clearNotices();
     } catch (error) {
       console.error('Login error:', error);
       alert('Login failed. Please check your credentials.');
@@ -206,23 +243,14 @@ function App() {
   const handleRegister = async (e) => {
     e.preventDefault();
     try {
-      const response = await axios.post(`${API_URL}/register`, authForm);
+      await axios.post(`${API_URL}/register`, authForm);
       alert('Registration successful! Please login.');
       setIsRegistering(false);
+      setAuthForm({ username: authForm.username, email: '', password: '' });
     } catch (error) {
       console.error('Registration error:', error);
       alert('Registration failed. Username or email may already exist.');
     }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    setToken(null);
-    setIsAuthenticated(false);
-    setShowLogin(true);
-    setTransactions([]);
-    setRecurringTransactions([]);
-    setSummary({ income: 0, expenses: 0, balance: 0 });
   };
 
   const fetchCaptcha = async () => {
@@ -303,8 +331,8 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-8">
-      <div className="max-w-6xl mx-auto">
+    <div className="app-shell min-h-screen p-6 md:p-8">
+      <div className="app-container max-w-6xl mx-auto">
         {showLogin ? (
           <div className="flex items-center justify-center min-h-[80vh]">
             <div className="bg-white rounded-lg p-8 shadow-sm w-full max-w-md border border-gray-200">
@@ -355,13 +383,17 @@ function App() {
                 <div className="mt-4 space-y-2">
                   <button
                     onClick={() => { setShowForgotPassword(true); setShowLogin(false); }}
-                    className="w-full text-gray-600 font-medium hover:text-gray-800 text-sm"
+                    className="w-full text-gray-600 font-medium hover:text-gray-800 text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                    disabled={!features.email_recovery}
+                    title={features.email_recovery ? 'Reset your password by email' : 'Email recovery is not configured'}
                   >
                     Forgot Password?
                   </button>
                   <button
                     onClick={() => { setShowForgotUsername(true); setShowLogin(false); }}
-                    className="w-full text-gray-600 font-medium hover:text-gray-800 text-sm"
+                    className="w-full text-gray-600 font-medium hover:text-gray-800 text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                    disabled={!features.email_recovery}
+                    title={features.email_recovery ? 'Receive your username by email' : 'Email recovery is not configured'}
                   >
                     Forgot Username?
                   </button>
@@ -530,7 +562,7 @@ function App() {
           </div>
         ) : (
           <>
-            <div className="text-center mb-8 flex items-center justify-between">
+            <div className="text-center mb-8 flex flex-col sm:flex-row items-start sm:items-center gap-4 justify-between">
               <div className="text-left">
                 <h1 className="text-3xl font-semibold text-gray-800 mb-2">
                   Personal Finance Tracker
@@ -544,6 +576,12 @@ function App() {
                 Logout
               </button>
             </div>
+
+        {(statusMessage || errorMessage) && (
+          <div className={`notice ${errorMessage ? 'notice-error' : 'notice-success'} mb-6`}>
+            {errorMessage || statusMessage}
+          </div>
+        )}
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
@@ -570,7 +608,7 @@ function App() {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex gap-4 mb-8">
+        <div className="flex flex-wrap gap-4 mb-8">
           <button
             onClick={() => setShowForm(!showForm)}
             className="bg-white text-gray-800 px-6 py-3 rounded-lg font-medium hover:bg-gray-50 transition flex items-center gap-2 border border-gray-200"
@@ -589,8 +627,9 @@ function App() {
             onClick={getRecommendations}
             disabled={loadingRecommendations}
             className="bg-gray-800 text-white px-6 py-3 rounded-lg font-medium hover:bg-gray-700 transition disabled:opacity-50"
+            title={features.groq_recommendations ? 'AI-powered recommendations' : 'Recommendations based on your transaction totals'}
           >
-            {loadingRecommendations ? 'Loading...' : 'AI Recommendations'}
+            {loadingRecommendations ? 'Loading...' : 'Recommendations'}
           </button>
           <button
             onClick={clearAll}
@@ -801,9 +840,11 @@ function App() {
                 </h2>
                 <button
                   onClick={() => setShowRecommendations(false)}
-                  className="text-gray-500 hover:text-gray-700 text-2xl font-light"
+                  className="text-gray-500 hover:text-gray-700"
+                  aria-label="Close recommendations"
+                  title="Close"
                 >
-                  ×
+                  <X className="w-5 h-5" />
                 </button>
               </div>
               <div className="prose prose-sm max-w-none">
