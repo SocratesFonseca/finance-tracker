@@ -30,6 +30,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       SECRET_KEY: ${SECRET_KEY:-change-this-to-a-random-secret-key-in-production}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
       EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
       EMAIL_PORT: ${EMAIL_PORT:-587}
       EMAIL_USERNAME: ${EMAIL_USERNAME:-}
@@ -47,7 +48,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        REACT_APP_API_URL: ${REACT_APP_API_URL:-http://localhost:8000}
+        REACT_APP_LIVE_API_URL: ${REACT_APP_LIVE_API_URL:-http://localhost:8000}
     container_name: finance-tracker-frontend
     ports:
       - "5173:5173"

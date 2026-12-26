@@ -3,7 +3,11 @@ import axios from 'axios';
 import { Plus, Trash2, RefreshCw, X } from 'lucide-react';
 import './App.css';
 
-const API_URL = (process.env.REACT_APP_API_URL || 'http://localhost:8000').replace(/\/$/, '');
+// The hosted site serves the API from the same domain under /api.
+const API_URL = (
+  process.env.REACT_APP_LIVE_API_URL ||
+  (process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8000')
+).replace(/\/$/, '');
 
 function App() {
   const [transactions, setTransactions] = useState([]);
@@ -19,6 +23,7 @@ function App() {
   const [token, setToken] = useState(localStorage.getItem('token') || null);
   const [showLogin, setShowLogin] = useState(true);
   const [isRegistering, setIsRegistering] = useState(false);
+  const [startingDemo, setStartingDemo] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showForgotUsername, setShowForgotUsername] = useState(false);
   const [showResetPassword, setShowResetPassword] = useState(false);
@@ -240,6 +245,22 @@ function App() {
     }
   };
 
+  const handleDemo = async () => {
+    setStartingDemo(true);
+    try {
+      const response = await axios.post(`${API_URL}/demo`);
+      localStorage.setItem('token', response.data.access_token);
+      setToken(response.data.access_token);
+      setShowLogin(false);
+      clearNotices();
+    } catch (error) {
+      console.error('Demo error:', error);
+      alert(getErrorMessage(error, 'The demo could not start. Please try again in a minute.'));
+    } finally {
+      setStartingDemo(false);
+    }
+  };
+
   const handleRegister = async (e) => {
     e.preventDefault();
     try {
@@ -379,6 +400,16 @@ function App() {
                   {isRegistering ? 'Register' : 'Login'}
                 </button>
               </form>
+              {!isRegistering && (
+                <button
+                  type="button"
+                  onClick={handleDemo}
+                  disabled={startingDemo}
+                  className="w-full mt-3 bg-white text-gray-800 py-3 rounded-lg font-medium border border-gray-300 hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  {startingDemo ? 'Starting demo...' : 'Try the demo, no account needed'}
+                </button>
+              )}
               {!isRegistering && (
                 <div className="mt-4 space-y-2">
                   <button
@@ -836,7 +867,7 @@ function App() {
             <div className="bg-white rounded-lg p-6 shadow-sm border border-gray-200 max-w-2xl w-full max-h-[80vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-xl font-semibold text-gray-800">
-                  AI Financial Recommendations
+                  Financial Recommendations
                 </h2>
                 <button
                   onClick={() => setShowRecommendations(false)}

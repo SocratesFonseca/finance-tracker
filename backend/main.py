@@ -6,6 +6,8 @@ from typing import List, Literal, Optional
 from datetime import date, datetime, timedelta
 import psycopg2
 from psycopg2.extras import RealDictCursor
+import hashlib
+import logging
 import os
 from groq import Groq
 from passlib.context import CryptContext
@@ -16,10 +18,20 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
+logger = logging.getLogger("finance_tracker")
+
 app = FastAPI(title="Finance Tracker API")
 
 # Rate limiting
-limiter = Limiter(key_func=get_remote_address)
+def client_address(request: Request) -> str:
+    # Vercel sets this header itself, so visitors cannot spoof it there.
+    if os.getenv("VERCEL"):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return get_remote_address(request)
+
+limiter = Limiter(key_func=client_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -35,9 +47,15 @@ app.add_middleware(
 
 # JWT Configuration
 SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY and os.getenv("DATABASE_URL"):
+    # The hosted connection string already holds a strong random password, so a
+    # signing key can be derived from it. Set SECRET_KEY to override.
+    SECRET_KEY = hashlib.sha256(
+        ("finance-tracker-jwt:" + os.environ["DATABASE_URL"]).encode()
+    ).hexdigest()
 if not SECRET_KEY:
-    if os.getenv("RAILWAY_ENVIRONMENT"):
-        raise RuntimeError("SECRET_KEY must be configured in Railway environment variables")
+    if os.getenv("VERCEL") or os.getenv("RAILWAY_ENVIRONMENT"):
+        raise RuntimeError("Set DATABASE_URL or SECRET_KEY in the hosting environment variables")
     SECRET_KEY = "local-development-only-change-me"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
@@ -63,6 +81,7 @@ def get_db_connection():
 # Groq client
 groq_api_key = os.getenv("GROQ_API_KEY")
 groq_client = Groq(api_key=groq_api_key) if groq_api_key else None
+GROQ_MODEL = os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b"
 
 def get_mailer():
     email_settings = {
@@ -222,6 +241,9 @@ class CaptchaResponse(BaseModel):
 # Initialize database tables
 @app.on_event("startup")
 def startup():
+    init_db()
+
+def init_db():
     conn = get_db_connection()
     cur = conn.cursor()
     
@@ -323,6 +345,9 @@ def get_captcha(request: Request):
 @app.post("/register")
 @limiter.limit("5/hour")
 def register(user: UserCreate, request: Request):
+    if user.username.lower().startswith(DEMO_PREFIX) or user.email.lower().endswith("@demo.invalid"):
+        raise HTTPException(status_code=400, detail="That username or email is reserved")
+
     conn = get_db_connection()
     cur = conn.cursor()
     
@@ -370,6 +395,60 @@ def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
     )
     
     return {"access_token": access_token, "token_type": "bearer"}
+
+DEMO_PREFIX = "demo-"
+
+def demo_transactions(today: date):
+    """Three months of sample activity: (type, amount, category, date, description)."""
+    rows = []
+    for month in range(3):
+        start = today - timedelta(days=30 * month)
+        rows += [
+            ("Income", 640.00, "Job", start - timedelta(days=2), "Campus job"),
+            ("Expense", 11.99, "Bills", start - timedelta(days=4), "Music subscription"),
+            ("Expense", 42.50 + 6 * month, "Dine out", start - timedelta(days=6), "Dinner with friends"),
+            ("Expense", 25.00, "Gas/Fares", start - timedelta(days=9), "Transit card"),
+            ("Expense", 58.20 - 9 * month, "Shopping", start - timedelta(days=13), "Toiletries"),
+            ("Expense", 100.00, "Savings", start - timedelta(days=15), "Travel fund"),
+            ("Expense", 18.75, "Entertainment", start - timedelta(days=20), "Movie night"),
+        ]
+    return rows
+
+@app.post("/demo")
+@limiter.limit("10/hour")
+def start_demo(request: Request):
+    """Create a private throwaway account with sample data and sign in to it."""
+    username = DEMO_PREFIX + secrets.token_hex(6)
+    today = date.today()
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "DELETE FROM users WHERE username LIKE %s AND email LIKE %s AND created_at < NOW() - INTERVAL '1 day'",
+            (DEMO_PREFIX + "%", "%@demo.invalid"),
+        )
+        cur.execute(
+            "INSERT INTO users (username, email, hashed_password) VALUES (%s, %s, %s) RETURNING id",
+            (username, f"{username}@demo.invalid", get_password_hash(secrets.token_urlsafe(24))),
+        )
+        user_id = cur.fetchone()["id"]
+        cur.executemany(
+            "INSERT INTO transactions (user_id, type, amount, category, date, description) VALUES (%s, %s, %s, %s, %s, %s)",
+            [(user_id, *row) for row in demo_transactions(today)],
+        )
+        cur.execute(
+            "INSERT INTO recurring_transactions (user_id, type, amount, category, date, description, last_applied, interval) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (user_id, "Expense", 11.99, "Bills", today, "Music subscription", today - timedelta(days=31), "monthly"),
+        )
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+    token = create_access_token(
+        data={"sub": username}, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    return {"access_token": token, "token_type": "bearer"}
 
 @app.get("/users/me")
 @limiter.limit("60/minute")
@@ -610,7 +689,7 @@ def get_financial_recommendations(request: Request, current_user: dict = Depends
     # Get recommendations from Groq
     try:
         response = groq_client.chat.completions.create(
-            model="llama3-70b-8192",
+            model=GROQ_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -622,13 +701,16 @@ def get_financial_recommendations(request: Request, current_user: dict = Depends
                 }
             ],
             temperature=0.7,
-            max_tokens=500
+            max_tokens=1500
         )
         
         recommendations = response.choices[0].message.content
+        if not recommendations:
+            raise ValueError("Groq returned an empty response")
         return {"recommendations": recommendations, "source": "groq"}
     
     except Exception:
+        logger.exception("Groq request failed; using rule-based recommendations")
         return {
             "recommendations": build_rule_recommendations(transactions, income, expenses),
             "source": "rules",

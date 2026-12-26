@@ -8,7 +8,7 @@
 ### Highlights
 - Transactions can be recurring (weekly, biweekly, monthly, etc.)
 - Summary of transactions including income, expenses, and current balance 
-- Local CSV storage
+- One-click demo with sample data, no account needed
 - Authentication
 - AI financial recommendations
 
@@ -71,20 +71,24 @@ The application will work with default settings, but for full functionality conf
 - **EMAIL_* variables**: Required for password reset and username recovery features
 - **GROQ_API_KEY**: Optional - required for AI financial recommendations
 - **FRONTEND_URL**: Auto-set to http://localhost:5173 for Docker
-- **REACT_APP_API_URL**: Backend URL compiled into the React frontend
-- **DATABASE_URL**: Hosted PostgreSQL connection string for the Railway backend
+- **REACT_APP_LIVE_API_URL**: Backend URL for the React frontend (leave unset on Vercel)
+- **DATABASE_URL**: Hosted PostgreSQL connection string
+- **GROQ_MODEL**: Optional - overrides the default Groq model
 
-### Deployment:
-The React frontend is hosted on Vercel and the FastAPI backend is hosted on
-Railway. Set `REACT_APP_API_URL` in the frontend Vercel project to the public
-Railway backend URL.
+### Free Deployment:
+The React frontend and the FastAPI backend run in one Vercel project (Hobby
+plan), with a free Neon PostgreSQL database. `api/index.py` serves the backend
+under `/api`, and `vercel.json` holds the build settings.
 
-Set these in the Railway backend service:
-- DATABASE_URL (provided by Railway PostgreSQL)
-- SECRET_KEY (generate a random string)
-- EMAIL_HOST, EMAIL_PORT, EMAIL_USERNAME, EMAIL_PASSWORD, EMAIL_FROM
-- GROQ_API_KEY (optional)
-- FRONTEND_URL (your deployed frontend URL)
+1. In the Vercel project, set **Root Directory** to the repository root (leave it blank).
+2. Open the project's **Storage** tab, create a free Neon database, and connect it.
+   This adds `DATABASE_URL` for you.
+3. Optionally add `GROQ_API_KEY` for AI recommendations, and `SECRET_KEY` to set
+   your own token signing key (otherwise one is derived from `DATABASE_URL`).
+4. Redeploy. Tables are created automatically on the first request.
+
+Email recovery stores its security check in memory, so it is only reliable on a
+single long-running server such as the Docker setup.
 
 ## License
 ### MIT
