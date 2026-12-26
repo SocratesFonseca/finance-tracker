@@ -653,6 +653,18 @@ def get_financial_recommendations(request: Request, current_user: dict = Depends
     cur.execute("SELECT SUM(amount) FROM transactions WHERE type = 'Expense' AND user_id = %s", (current_user['id'],))
     expenses = cur.fetchone()['sum'] or 0
     
+    cur.execute(
+        """
+        SELECT to_char(date, 'YYYY-MM') AS month,
+               COALESCE(SUM(amount) FILTER (WHERE type = 'Income'), 0) AS income,
+               COALESCE(SUM(amount) FILTER (WHERE type = 'Expense'), 0) AS expenses
+        FROM transactions WHERE user_id = %s
+        GROUP BY 1 ORDER BY 1 DESC LIMIT 12
+        """,
+        (current_user['id'],),
+    )
+    months = cur.fetchall()
+
     cur.close()
     conn.close()
 
@@ -673,12 +685,16 @@ def get_financial_recommendations(request: Request, current_user: dict = Depends
     
     # Prepare transaction summary for the AI
     transaction_summary = f"""
+    All-time totals (not monthly):
     Total Income: ${income}
     Total Expenses: ${expenses}
     Balance: ${income - expenses}
-    
-    Recent Transactions:
+
+    Totals by month:
     """
+    for m in months:
+        transaction_summary += f"- {m['month']}: income ${m['income']}, expenses ${m['expenses']}\n"
+    transaction_summary += "\nRecent Transactions:\n"
     
     for t in transactions:
         transaction_summary += f"- {t['type']}: ${t['amount']} ({t['category']}) on {t['date']}"
@@ -693,7 +709,7 @@ def get_financial_recommendations(request: Request, current_user: dict = Depends
             messages=[
                 {
                     "role": "system",
-                    "content": "You are a financial advisor. Provide specific, actionable advice based on the user's transaction data. Be concise and practical. Focus on helping them save money and make better financial decisions."
+                    "content": "You are a financial advisor. Provide specific, actionable advice based on the user's transaction data. Be concise and practical. Focus on helping them save money and make better financial decisions. Use the totals by month for any monthly figure, never the all-time totals. Write in plain text only: a one-sentence summary, then 3 to 5 numbered tips of one or two short sentences each, with a blank line between them. Do not use markdown, asterisks, tables, or HTML."
                 },
                 {
                     "role": "user",
@@ -707,6 +723,8 @@ def get_financial_recommendations(request: Request, current_user: dict = Depends
         recommendations = response.choices[0].message.content
         if not recommendations:
             raise ValueError("Groq returned an empty response")
+        # The page shows plain text, so drop any markdown bold the model still adds
+        recommendations = recommendations.replace("**", "")
         return {"recommendations": recommendations, "source": "groq"}
     
     except Exception:
